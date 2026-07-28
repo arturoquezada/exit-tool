@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Evolve Exit · People</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+body{font-family:Inter,system-ui,sans-serif;background:#eef2f7;color:#0f172a;margin:0;padding:24px}
+.wrap{max-width:1180px;margin:auto}.brand{font-size:24px;font-weight:800;margin-bottom:16px}.brand em{color:#19b9e6;font-style:normal}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:18px;margin-bottom:16px}
+input,button,select{padding:10px;border-radius:9px;font:inherit}input,select{border:1px solid #cbd5e1}
+button{border:0;background:#0f172a;color:#fff;font-weight:700;cursor:pointer}
+table{width:100%;border-collapse:collapse}th,td{padding:10px;border-bottom:1px solid #e2e8f0;text-align:left;font-size:13px}
+.hidden{display:none}.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="brand">Evolve <em>Exit</em> · People</div>
+
+<div id="login" class="card">
+  <h3>Iniciar sesión</h3>
+  <div class="row">
+    <input id="email" type="email" placeholder="Correo corporativo">
+    <input id="password" type="password" placeholder="Contraseña">
+    <button id="loginBtn">Entrar</button>
+  </div>
+</div>
+
+<div id="app" class="hidden">
+  <div class="card">
+    <div class="row">
+      <button id="refresh">Actualizar</button>
+      <button id="export">Exportar CSV</button>
+      <button id="logout">Cerrar sesión</button>
+    </div>
+  </div>
+  <div class="card" style="overflow:auto">
+    <table>
+      <thead><tr>
+        <th>Código</th><th>Nombre</th><th>CX</th><th>Cita</th><th>Estado</th><th>Monto</th><th>Periodo</th><th>Acciones</th>
+      </tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+</div>
+</div>
+
+<script>
+const SUPABASE_URL="https://kpuqabxmpavxgbzxzlng.supabase.co";
+const SUPABASE_ANON_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtwdXFhYnhtcGF2eGdienh6bG5nIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjQ2OTk1NzAsImV4cCI6MjA4MDI3NTU3MH0.CoB4NA6Z8qtTrRzvIqfP-hm3T1m24WpRNI1Xc74all8";
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+let rows=[];
+
+const $=id=>document.getElementById(id);
+
+$("loginBtn").onclick=async()=>{
+ const {error}=await sb.auth.signInWithPassword({email:$("email").value,password:$("password").value});
+ if(error){alert(error.message);return}
+ $("login").classList.add("hidden");$("app").classList.remove("hidden");load();
+};
+$("logout").onclick=async()=>{await sb.auth.signOut();location.reload()};
+$("refresh").onclick=load;
+
+async function load(){
+ const {data,error}=await sb.schema("settlement").from("appointments").select("*").order("starts_at",{ascending:true});
+ if(error){alert(error.message);return}
+ rows=data||[]; render();
+}
+function render(){
+ $("tbody").innerHTML=rows.map(r=>`
+ <tr>
+  <td>${r.confirmation_code}</td>
+  <td>${r.employee_name}</td>
+  <td>${r.employee_id}</td>
+  <td>${new Date(r.starts_at).toLocaleString("es-MX",{timeZone:"America/Mexico_City"})}</td>
+  <td>${r.status}</td>
+  <td><input id="amt-${r.id}" value="${r.settlement_amount??""}" style="width:100px"></td>
+  <td><input id="per-${r.id}" value="${r.payroll_period??""}" style="width:120px"></td>
+  <td>
+   <button onclick="updateStatus('${r.id}','signed')">Firmado</button>
+   <button onclick="updateStatus('${r.id}','no_show')">No show</button>
+  </td>
+ </tr>`).join("");
+}
+async function updateStatus(id,status){
+ const amount=document.getElementById(`amt-${id}`).value||null;
+ const period=document.getElementById(`per-${id}`).value||null;
+ const {error}=await sb.schema("settlement").rpc("admin_update_status",{
+   p_appointment_id:id,p_status:status,
+   p_settlement_amount:amount,p_payroll_included:null,p_payroll_period:period
+ });
+ if(error){alert(error.message);return}
+ load();
+}
+$("export").onclick=()=>{
+ const head=["confirmation_code","employee_id","employee_name","termination_date","starts_at","status","campaign_name","lob_name","settlement_amount","payroll_included","payroll_period","signed_at"];
+ const csv=[head.join(","),...rows.map(r=>head.map(k=>`"${String(r[k]??"").replaceAll('"','""')}"`).join(","))].join("\n");
+ const blob=new Blob([csv],{type:"text/csv;charset=utf-8"});
+ const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="finiquitos.csv";a.click();
+};
+sb.auth.getSession().then(({data})=>{
+ if(data.session){$("login").classList.add("hidden");$("app").classList.remove("hidden");load()}
+});
+</script>
+</body>
+</html>
