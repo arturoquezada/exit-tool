@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Evolve Exit · Cita de finiquito</title>
+<style>
+:root{font-family:Inter,system-ui,sans-serif;color:#0f172a;background:#eef2f7}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px}
+.wrap{width:min(760px,100%)}
+.brand{font-size:26px;font-weight:800;margin-bottom:4px}.brand em{color:#19b9e6;font-style:normal}
+.sub{color:#64748b;margin-bottom:20px}
+.card{background:white;border:1px solid #e2e8f0;border-radius:18px;padding:24px;box-shadow:0 18px 50px rgba(15,23,42,.08)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.full{grid-column:1/-1}
+label{display:block;font-size:12px;font-weight:700;color:#475569;margin-bottom:6px}
+input,select,button{width:100%;padding:12px;border-radius:10px;font:inherit}
+input,select{border:1px solid #cbd5e1;background:white}
+button{border:0;background:#0f172a;color:white;font-weight:800;cursor:pointer}
+button.secondary{background:#e2e8f0;color:#0f172a}
+.notice{padding:12px;border-radius:10px;background:#eff6ff;color:#1d4ed8;margin-bottom:14px}
+.error{background:#fff1f2;color:#be123c}.success{background:#f0fdf4;color:#166534}
+.hidden{display:none}.slots{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.slot{background:#f8fafc;color:#0f172a;border:1px solid #cbd5e1}.slot.on{background:#0f172a;color:#fff}
+@media(max-width:620px){.grid{grid-template-columns:1fr}.full{grid-column:auto}.slots{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand">Evolve <em>Exit</em></div>
+  <div class="sub">Agenda tu cita para firma de finiquito.</div>
+
+  <div class="card">
+    <div id="msg" class="notice">La cita es presencial en Monrovia 1115, Portales Sur. Lleva tu INE.</div>
+
+    <section id="step1">
+      <div class="grid">
+        <div><label>RFC</label><input id="rfc" autocomplete="off"></div>
+        <div><label>Correo personal</label><input id="email" type="email"></div>
+        <div class="full"><label>Teléfono</label><input id="phone" inputmode="tel"></div>
+        <div class="full"><button id="validateBtn">Validar información</button></div>
+      </div>
+    </section>
+
+    <section id="step2" class="hidden">
+      <h3 id="welcome"></h3>
+      <p>Selecciona una fecha y horario disponibles.</p>
+      <div class="grid">
+        <div><label>Desde</label><input id="from" type="date"></div>
+        <div><label>Hasta</label><input id="to" type="date"></div>
+        <div class="full"><button id="loadSlots">Ver horarios</button></div>
+      </div>
+      <div id="slots" class="slots" style="margin-top:16px"></div>
+      <div style="margin-top:16px"><button id="bookBtn" class="hidden">Confirmar cita</button></div>
+    </section>
+
+    <section id="step3" class="hidden">
+      <div class="notice success">
+        <strong>Cita confirmada.</strong>
+        <div id="confirmation"></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+const FUNCTION_URL ="https://kpuqabxmpavxgbzxzlng.supabase.co/functions/v1/settlement-api";
+let token = null;
+let selected = null;
+
+const $ = id => document.getElementById(id);
+const today = new Date();
+const plus14 = new Date(Date.now()+14*86400000);
+$("from").value = today.toISOString().slice(0,10);
+$("to").value = plus14.toISOString().slice(0,10);
+
+function showMessage(text,type="notice"){
+  const el=$("msg"); el.className=type; el.textContent=text;
+}
+
+async function callApi(payload){
+  const r=await fetch(FUNCTION_URL,{
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify(payload)
+  });
+  const data=await r.json();
+  if(!r.ok) throw new Error(data.error||"Error");
+  return data;
+}
+
+$("validateBtn").onclick=async()=>{
+  try{
+    showMessage("Validando...");
+    const data=await callApi({
+      action:"validate",
+      rfc:$("rfc").value,
+      email:$("email").value,
+      phone:$("phone").value
+    });
+    if(!data.valid){showMessage(data.message,"notice error");return}
+    token=data.validation_token;
+    $("welcome").textContent=`Hola, ${data.full_name}`;
+    $("step1").classList.add("hidden");
+    $("step2").classList.remove("hidden");
+    showMessage("Información validada. Elige tu horario.","notice success");
+  }catch(e){showMessage("No fue posible validar la información.","notice error")}
+};
+
+$("loadSlots").onclick=async()=>{
+  try{
+    const data=await callApi({action:"slots",from:$("from").value,to:$("to").value});
+    const wrap=$("slots"); wrap.innerHTML="";
+    selected=null; $("bookBtn").classList.add("hidden");
+    (data.slots||[]).forEach(s=>{
+      const b=document.createElement("button");
+      const d=new Date(s.slot_start);
+      b.className="slot";
+      b.textContent=d.toLocaleString("es-MX",{dateStyle:"medium",timeStyle:"short",timeZone:"America/Mexico_City"});
+      b.onclick=()=>{document.querySelectorAll(".slot").forEach(x=>x.classList.remove("on"));b.classList.add("on");selected=s.slot_start;$("bookBtn").classList.remove("hidden")};
+      wrap.appendChild(b);
+    });
+    if(!(data.slots||[]).length) wrap.textContent="No hay horarios disponibles.";
+  }catch(e){showMessage("No fue posible cargar horarios.","notice error")}
+};
+
+$("bookBtn").onclick=async()=>{
+  if(!selected)return;
+  try{
+    const data=await callApi({
+      action:"book",
+      validation_token:token,
+      email:$("email").value,
+      phone:$("phone").value,
+      starts_at:selected
+    });
+    if(!data.ok){showMessage(data.message,"notice error");return}
+    $("step2").classList.add("hidden");
+    $("step3").classList.remove("hidden");
+    $("confirmation").textContent=`Código: ${data.confirmation_code}`;
+    showMessage("Tu cita quedó registrada.","notice success");
+  }catch(e){showMessage("No fue posible confirmar la cita.","notice error")}
+};
+</script>
+</body>
+</html>
