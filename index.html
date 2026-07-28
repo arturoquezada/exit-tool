@@ -39,7 +39,7 @@ table{width:100%;border-collapse:collapse}th,td{padding:10px;border-bottom:1px s
   <div class="card" style="overflow:auto">
     <table>
       <thead><tr>
-        <th>Código</th><th>Nombre</th><th>CX</th><th>Cita</th><th>Estado</th><th>Monto</th><th>Periodo</th><th>Acciones</th>
+        <th>Código</th><th>Nombre</th><th>CX</th><th>Cita</th><th>Estado</th><th>Responsable</th><th>Monto</th><th>Periodo</th><th>Acciones</th>
       </tr></thead>
       <tbody id="tbody"></tbody>
     </table>
@@ -50,6 +50,8 @@ table{width:100%;border-collapse:collapse}th,td{padding:10px;border-bottom:1px s
 <script>
 const SUPABASE_URL="https://kpuqabxmpavxgbzxzlng.supabase.co";
 const SUPABASE_ANON_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtwdXFhYnhtcGF2eGdienh6bG5nIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjQ2OTk1NzAsImV4cCI6MjA4MDI3NTU3MH0.CoB4NA6Z8qtTrRzvIqfP-hm3T1m24WpRNI1Xc74all8";
+const SETTLEMENT_API=`${SUPABASE_URL}/functions/v1/settlement-api`;
+const CURRENT_EMPLOYEE_ID="CX00009";
 const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 let rows=[];
 
@@ -64,25 +66,98 @@ $("logout").onclick=async()=>{await sb.auth.signOut();location.reload()};
 $("refresh").onclick=load;
 
 async function load(){
- const {data,error}=await sb.schema("settlement").from("appointments").select("*").order("starts_at",{ascending:true});
+ const {data,error}=await sb
+   .schema("settlement")
+   .from("appointments")
+   .select(`
+     *,
+     resource:resources(
+       id,
+       employee_id,
+       display_name,
+       calendar_email
+     )
+   `)
+   .order("starts_at",{ascending:true});
+
  if(error){alert(error.message);return}
- rows=data||[]; render();
+ rows=data||[];
+ render();
 }
 function render(){
- $("tbody").innerHTML=rows.map(r=>`
+ $("tbody").innerHTML=rows.map(r=>{
+   const assignedTo=r.resource?.display_name||"Sin asignar";
+   const assignButton=!r.resource_id && r.status==="scheduled"
+     ? `<button onclick="assignToMe('${r.id}',this)">Asignarme</button>`
+     : "";
+
+   return `
  <tr>
   <td>${r.confirmation_code}</td>
   <td>${r.employee_name}</td>
   <td>${r.employee_id}</td>
   <td>${new Date(r.starts_at).toLocaleString("es-MX",{timeZone:"America/Mexico_City"})}</td>
   <td>${r.status}</td>
+  <td>${assignedTo}</td>
   <td><input id="amt-${r.id}" value="${r.settlement_amount??""}" style="width:100px"></td>
   <td><input id="per-${r.id}" value="${r.payroll_period??""}" style="width:120px"></td>
   <td>
+   ${assignButton}
    <button onclick="updateStatus('${r.id}','signed')">Firmado</button>
    <button onclick="updateStatus('${r.id}','no_show')">No show</button>
   </td>
- </tr>`).join("");
+ </tr>`;
+ }).join("");
+}
+
+async function assignToMe(appointmentId,button){
+ const {data:{session}}=await sb.auth.getSession();
+
+ if(!session){
+   alert("Tu sesión expiró. Inicia sesión nuevamente.");
+   return;
+ }
+
+ if(!confirm("¿Quieres asignarte esta cita?"))return;
+
+ button.disabled=true;
+ button.textContent="Asignando...";
+
+ try{
+   const response=await fetch(SETTLEMENT_API,{
+     method:"POST",
+     headers:{
+       "Content-Type":"application/json",
+       "Authorization":`Bearer ${session.access_token}`,
+       "apikey":SUPABASE_ANON_KEY
+     },
+     body:JSON.stringify({
+       action:"assign_appointment",
+       appointment_id:appointmentId,
+       employee_id:CURRENT_EMPLOYEE_ID
+     })
+   });
+
+   const text=await response.text();
+   let result;
+
+   try{
+     result=JSON.parse(text);
+   }catch{
+     throw new Error(`Respuesta inesperada: ${text}`);
+   }
+
+   if(!response.ok || result?.ok===false){
+     throw new Error(result?.message||result?.error||"No fue posible asignar la cita.");
+   }
+
+   alert(result.message||"La cita fue asignada correctamente.");
+   await load();
+ }catch(error){
+   alert(error.message||String(error));
+   button.disabled=false;
+   button.textContent="Asignarme";
+ }
 }
 async function updateStatus(id,status){
  const amount=document.getElementById(`amt-${id}`).value||null;
@@ -95,8 +170,13 @@ async function updateStatus(id,status){
  load();
 }
 $("export").onclick=()=>{
- const head=["confirmation_code","employee_id","employee_name","termination_date","starts_at","status","campaign_name","lob_name","settlement_amount","payroll_included","payroll_period","signed_at"];
- const csv=[head.join(","),...rows.map(r=>head.map(k=>`"${String(r[k]??"").replaceAll('"','""')}"`).join(","))].join("\n");
+ const head=["confirmation_code","employee_id","employee_name","termination_date","starts_at","status","assigned_to","assigned_email","campaign_name","lob_name","settlement_amount","payroll_included","payroll_period","signed_at"];
+ const exportRows=rows.map(r=>({
+   ...r,
+   assigned_to:r.resource?.display_name||"",
+   assigned_email:r.resource?.calendar_email||""
+ }));
+ const csv=[head.join(","),...exportRows.map(r=>head.map(k=>`"${String(r[k]??"").replaceAll('"','""')}"`).join(","))].join("\n");
  const blob=new Blob([csv],{type:"text/csv;charset=utf-8"});
  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="finiquitos.csv";a.click();
 };
